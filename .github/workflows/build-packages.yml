@@ -3,36 +3,80 @@ name: Build Packages
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build-rpm:
+  test:
+    name: Test script
     runs-on: ubuntu-latest
-    container: fedora:latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install build tools
-        run: |
-          dnf install -y rpm-build rpmdevtools
+      - name: Syntax check
+        run: bash -n count_files.sh
 
-      - name: Setup RPM build environment
-        run: rpmdev-setuptree
+      - name: ShellCheck
+        run: shellcheck -S error count_files.sh
+
+      - name: Run script
+        run: |
+          chmod +x count_files.sh
+          echo ".sh" | ./count_files.sh | tee output.txt
+          grep -qE '[0-9]+' output.txt
+
+  build-rpm:
+    name: RPM (${{ matrix.image }})
+    needs: test
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: fedora:latest
+            tag: fedora
+          - image: almalinux:9
+            tag: el9
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tar for cache
+        run: dnf install -y tar gzip
+
+      - name: Cache dnf packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            /var/cache/dnf
+            /var/cache/libdnf5
+          key: dnf-${{ matrix.tag }}-${{ hashFiles('packaging/rpm/count-files.spec') }}
+          restore-keys: dnf-${{ matrix.tag }}-
+
+      - name: Install build tools
+        run: dnf install -y --setopt=keepcache=True rpm-build
 
       - name: Prepare sources
         run: |
+          mkdir -p ~/rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
           mkdir -p ~/rpmbuild/SOURCES/count-files-1.0
           cp count_files.sh ~/rpmbuild/SOURCES/count-files-1.0/
-          cd ~/rpmbuild/SOURCES
-          tar czvf count-files-1.0.tar.gz count-files-1.0
-
-      - name: Copy spec file
-        run: cp packaging/rpm/count-files.spec ~/rpmbuild/SPECS/
+          tar czf ~/rpmbuild/SOURCES/count-files-1.0.tar.gz -C ~/rpmbuild/SOURCES count-files-1.0
+          cp packaging/rpm/count-files.spec ~/rpmbuild/SPECS/
 
       - name: Build RPM
         run: rpmbuild -ba ~/rpmbuild/SPECS/count-files.spec
+
+      - name: Test RPM installation
+        run: |
+          dnf install -y ~/rpmbuild/RPMS/noarch/*.rpm
+          echo ".sh" | count_files
+          dnf remove -y count-files
 
       - name: Collect RPM
         run: |
@@ -42,32 +86,84 @@ jobs:
       - name: Upload RPM artifact
         uses: actions/upload-artifact@v4
         with:
-          name: rpm-package
+          name: rpm-${{ matrix.tag }}
           path: dist/*.rpm
 
   build-deb:
+    name: DEB (${{ matrix.image }})
+    needs: test
     runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:22.04
+            tag: ubuntu22.04
+          - image: ubuntu:24.04
+            tag: ubuntu24.04
+          - image: debian:12
+            tag: debian12
     steps:
       - uses: actions/checkout@v4
 
+      - name: Keep downloaded packages
+        run: rm -f /etc/apt/apt.conf.d/docker-clean
+
+      - name: Cache apt packages
+        uses: actions/cache@v4
+        with:
+          path: /var/cache/apt/archives/*.deb
+          key: apt-${{ matrix.tag }}-${{ hashFiles('packaging/deb/debian/control') }}
+          restore-keys: apt-${{ matrix.tag }}-
+
       - name: Install build tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential debhelper devscripts
-
-      - name: Prepare build directory
-        run: |
-          mkdir -p build/count-files-1.0
-          cp count_files.sh count-files.conf build/count-files-1.0/
-          cp -r packaging/deb/debian build/count-files-1.0/
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential debhelper
 
       - name: Build DEB
         run: |
+          mkdir -p build/count-files-1.0 dist
+          cp count_files.sh count-files.conf build/count-files-1.0/
+          cp -r packaging/deb/debian build/count-files-1.0/
           cd build/count-files-1.0
           dpkg-buildpackage -us -uc -b
+          cd ../..
+          for f in build/*.deb; do
+            cp "$f" "dist/$(basename "$f" _all.deb)_${{ matrix.tag }}_all.deb"
+          done
+
+      - name: Test DEB installation
+        run: |
+          apt-get install -y ./build/*.deb
+          echo ".sh" | count_files
+          apt-get purge -y count-files
 
       - name: Upload DEB artifact
         uses: actions/upload-artifact@v4
         with:
-          name: deb-package
-          path: build/*.deb
+          name: deb-${{ matrix.tag }}
+          path: dist/*.deb
+
+  release:
+    name: GitHub Release
+    needs: [ build-rpm, build-deb ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
