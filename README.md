@@ -2,6 +2,88 @@
 
 Bash scripts and notes for the laboratory works in the "System Programming and Operating System Administration" course.
 
+## Lab6
+
+### Description
+
+GitHub Actions workflow for building `count-files` RPM and DEB packages. The workflow is described in `.github/workflows/build-packages.yml` and runs on push and pull request to `main`, on tags `v*` and manually (`workflow_dispatch`).
+
+```
+Test script -> RPM (fedora, almalinux:9) | DEB (ubuntu:22.04, ubuntu:24.04, debian:12) -> GitHub Release
+```
+
+Files:
+- `.github/workflows/build-packages.yml` - workflow
+- `count_files.sh`, `count-files.conf` - script and config in the repository root
+- `packaging/rpm/count-files.spec` - spec file from Lab4
+- `packaging/deb/debian/` - `debian/` directory from Lab5
+
+Changes compared to the lab instructions:
+- `count-files.conf` is copied to the DEB build directory - `debian/rules` from Lab5 installs it, without it the build fails (`install: cannot stat 'count-files.conf'`)
+- in the spec file `count_files_homework.sh` is replaced with `count_files.sh` - the workflow puts `count_files.sh` into `count-files-1.0.tar.gz`
+- RPM packages are copied to `dist/` before upload - in a container `~` points to the container home, so `~/rpmbuild/...` may not be found by `upload-artifact`
+- `debian/` files are copied from `lab_5/count-files-1.0/debian/` instead of `~/deb-build/count-files-1.0/debian/`
+- only the needed files are added to the commit instead of `git add .`
+<img width="1920" height="858" alt="build" src="https://github.com/user-attachments/assets/16e4eae4-3425-4a2a-9ea6-d9ec6e60f877" />
+
+
+### Usage
+
+Run the workflow: push to `main` or **Actions -> Build Packages -> Run workflow**
+
+Download packages: **Actions -> run -> Summary -> Artifacts**
+
+Create a release:
+```
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+Packages are attached to the release: **Releases -> v1.0.0 -> Assets**
+
+### Script testing job
+
+- job `Test script` runs before the builds, build jobs have `needs: test`
+- `bash -n` - syntax check
+- `shellcheck -S error` - static analysis, the workflow stops only on errors
+- test run of the script with input `.sh`, the output must contain a number
+- every built package is also installed, `count_files` is run and the package is removed
+<img width="1901" height="800" alt="test" src="https://github.com/user-attachments/assets/b656d020-b7ab-4e90-9d9a-1e2024ca3bae" />
+
+
+### Releases with packages
+
+- trigger `tags: [ 'v*' ]`
+- job `GitHub Release` runs only for tags (`if: startsWith(github.ref, 'refs/tags/v')`) after all builds
+- `actions/download-artifact` collects all artifacts into one directory (`merge-multiple: true`)
+- `softprops/action-gh-release` creates the release, attaches the packages and generates release notes
+- `permissions: contents: write` only for this job, the rest of the workflow has `contents: read`
+<img width="1917" height="749" alt="release" src="https://github.com/user-attachments/assets/fbc2b1da-521f-44ff-94f4-95d2ba236adf" />
+
+
+### Build matrix
+
+- RPM: `fedora:latest`, `almalinux:9` -> `count-files-1.0-1.fc45.noarch.rpm`, `count-files-1.0-1.el9.noarch.rpm`
+- DEB: `ubuntu:22.04`, `ubuntu:24.04`, `debian:12`
+- DEB packages get a distribution suffix (`count-files_1.1+ppa1_ubuntu22.04_all.deb`), so files do not overwrite each other in the release
+- `fail-fast: false` - a failed build on one distribution does not stop the others
+- unique artifact names: `rpm-fedora`, `rpm-el9`, `deb-ubuntu22.04`, `deb-ubuntu24.04`, `deb-debian12`
+- `rpmdev-setuptree` is replaced with `mkdir -p ~/rpmbuild/{...}` - `rpmdevtools` is not needed
+<img width="1920" height="860" alt="matrix" src="https://github.com/user-attachments/assets/801a6cc2-9e18-4c6f-b191-63c649963916" />
+
+
+### Dependency caching
+
+- `actions/cache` keeps downloaded packages between runs
+- cache key: distribution + hash of `count-files.spec` or `debian/control`, a new cache is created when dependencies change
+- APT: `/etc/apt/apt.conf.d/docker-clean` is removed, so `.deb` files stay in `/var/cache/apt/archives`
+- DNF: `--setopt=keepcache=True`, cached directories `/var/cache/dnf` (dnf4) and `/var/cache/libdnf5` (dnf5)
+- `tar` is installed first in RPM containers, `actions/cache` needs it
+- `devscripts` removed and `--no-install-recommends` added for DEB builds
+- second run: 88 MB of apt packages restored from cache in 1 s
+<img width="1920" height="747" alt="cache" src="https://github.com/user-attachments/assets/db6c3930-5ae6-43eb-ba3e-7cd1a8adc64d" />
+
+
 ## Lab5
 
 ### Description
