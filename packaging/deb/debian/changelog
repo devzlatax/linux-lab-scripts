@@ -1,0 +1,18 @@
+count-files (1.1+ppa1) jammy; urgency=medium
+
+  * Upload to PPA
+
+ -- Zlata Zadumina <zzadumina@gmail.com>  Sat, 05 Dec 2026 01:04:53 +0200
+
+count-files (1.1-1) unstable; urgency=medium
+
+  * Add configuration file /etc/count-files/count-files.conf
+  * Add postinst and prerm maintainer scripts
+
+ -- Zlata Zadumina <zzadumina@gmail.com>  Fri, 04 Dec 2026 23:10:00 +0200
+
+count-files (1.0-1) unstable; urgency=medium
+
+  * Initial release
+
+ -- Zlata Zadumina <zzadumina@gmail.com>  Fri, 04 Dec 2026 21:55:38 +0200

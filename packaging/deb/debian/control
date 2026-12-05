@@ -1,0 +1,17 @@
+Source: count-files
+Section: utils
+Priority: optional
+Maintainer: Zlata Zadumina  <zzadumina@gmail.com>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.5.1
+Homepage: https://github.com/devzlatax/linux-lab-scripts
+#Vcs-Browser: https://salsa.debian.org/debian/count-files
+#Vcs-Git: https://salsa.debian.org/debian/count-files.git
+Rules-Requires-Root: no
+
+Package: count-files
+Architecture: all
+Depends: ${misc:Depends}, bash, coreutils, findutils
+Description: Script to count regular files in /etc
+  A Bash script that counts the number of regular files
+  in the /etc directory, excluding directories and symbolic links.
