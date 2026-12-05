@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    configure)
+        echo "count-files встановлено."
+        echo "Конфігурація: /etc/count-files/count-files.conf"
+        echo "Запуск: count_files"
+        ;;
+esac
+
+#DEBHELPER#
+
+exit 0
