@@ -2,6 +2,49 @@
 
 Bash scripts and notes for the laboratory works in the "System Programming and Operating System Administration" course.
 
+## Lab8
+
+### Description
+
+Jenkins Pipeline for building, testing and publishing `count-files` packages. The pipeline is described in the `Jenkinsfile` in the repository root and runs in the Jenkins environment from Lab7 as the job `count-files-pipeline` (*Pipeline script from SCM*, branch `*/main`). Builds and tests run in temporary Docker containers, so every stage gets a clean environment of the needed distribution.
+Compared to the lab instructions, the pipeline runs on the built-in node (`agent { label 'built-in' }`), because only the controller has Docker, and the Docker stages use `reuseNode true` to share one workspace. `count-files.conf` is copied for the DEB build, `devscripts` is not installed, and `cleanWs()` runs in `cleanup` instead of `always`, because `always` runs before `success` and would delete the packages before they are archived.
+<img width="1276" height="589" alt="pipeline" src="https://github.com/user-attachments/assets/b1fcf6fe-f1cc-47e3-85cc-51f19487e3ad" />
+
+## Usage
+
+Run the pipeline in **Jenkins -> count-files-pipeline -> Build Now** and watch the stages in **Open Blue Ocean**. Packages can be downloaded from **Artifacts** of the build or installed from the repository:
+
+```
+echo 'deb [trusted=yes] https://localhost/repo/deb ./' > /etc/apt/sources.list.d/count-files.list
+apt-get -o Acquire::https::Verify-Peer=false update
+apt-get -o Acquire::https::Verify-Peer=false install -y count-files
+```
+
+### ShellCheck static analysis
+
+The stage `ShellCheck` runs after `Checkout` in the `koalaman/shellcheck-alpine:stable` container. The full report is saved to `shellcheck-report.txt` and archived with the packages, and `shellcheck -S error` stops the pipeline only if the script has errors, so warnings do not break the build.
+
+### Parallel build of RPM and DEB
+
+The stages `Build RPM` and `Build DEB` run in a `parallel` block, and the installation tests and publishing stages are parallel in the same way. With `failFast true` a failure in one branch stops the other one. Both branches use the same workspace but create different files, and the second build took 11 minutes instead of 14 even with more stages.
+<img width="1920" height="855" alt="parallel" src="https://github.com/user-attachments/assets/9863081f-6f89-4e50-8b60-706e1289e95b" />
+
+### Email notifications
+
+Notifications are sent with the Email Extension plugin through Gmail SMTP (`smtp.gmail.com:465` with SSL), and the Google app password is stored in Jenkins credentials. After a successful build the email contains the package version and links to the build, the artifacts and the repository, and after a failed build it contains a link to the console with the log attached. The recipient is taken from the Jenkins settings (`$DEFAULT_RECIPIENTS`) and is not stored in the repository.
+<img width="855" height="887" alt="image" src="https://github.com/user-attachments/assets/2d663662-727f-410a-86d8-e66fb79c8c4a" />
+
+### Publishing packages to a repository
+
+The packages are published to `/var/jenkins_home/repo`, which nginx from Lab7 serves at `https://localhost/repo/`. RPM packages are copied to `repo/rpm` and the metadata is created with `createrepo_c`, while DEB packages are copied to `repo/deb` with `Packages`, `Packages.gz` and `Release` created by `apt-ftparchive`. The package was installed from this repository in a clean Ubuntu container.
+<img width="1059" height="282" alt="repo" src="https://github.com/user-attachments/assets/a8aadf0c-c097-4427-9a7c-a9f6e1e4fd4f" />
+
+### Tagging and versioning
+
+The package version is built from `PACKAGE_VERSION` and the build number, for example `1.0-2`. The number is written into `Release` of the spec file and into the version in `debian/changelog`, which gives `count-files-1.0-2.fc45.noarch.rpm` and `count-files_1.0-2_all.deb`, and the build is named `#2 v1.0-2` in Jenkins. After publishing, the stage `Tag Release` creates the tag `jenkins-v1.0-2` and pushes it to GitHub with a token from Jenkins credentials (`github-creds`). The prefix `jenkins-` keeps the release workflow from Lab6, which reacts to `v*` tags, from running.
+<img width="1453" height="666" alt="tags" src="https://github.com/user-attachments/assets/23d43304-44ac-4ef5-af66-c29b66914b3d" />
+
+
 ## Lab7
 
 ### Description
