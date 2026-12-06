@@ -2,6 +2,62 @@
 
 Bash scripts and notes for the laboratory works in the "System Programming and Operating System Administration" course.
 
+## Lab7
+
+### Description
+Jenkins environment in Docker Compose: the controller `jenkins-master` (Jenkins 2.580.3 with Docker CLI and plugins) and the agent `jenkins-agent` with `build-essential` and `rpm`, connected by the `jenkins-net` network. Secrets and Jenkins data are kept out of the repository with `.gitignore`.
+Compared to the lab instructions, `runSetupWizard=false` was removed to allow the initial setup, the agent gets its secret through `JENKINS_SECRET` from `.env`, the controller gets access to the Docker socket with `group_add`, Java memory is limited for a VM with 3 GB of RAM, and Docker Compose v2 is used because `docker-compose` 1.29 fails with `KeyError: 'ContainerConfig'`.
+<img width="1915" height="840" alt="nodes" src="https://github.com/user-attachments/assets/6a118f9e-52f6-4ab3-840c-b05b5a0d4375" />
+
+
+### Usage 
+Before the first start create `.env` with the Docker group ID and empty agent secrets:
+```
+echo "DOCKER_GID=$(stat -c %g /var/run/docker.sock)" > .env
+echo "JENKINS_AGENT_SECRET=" >> .env
+echo "AGENT_PYTHON_SECRET=" >> .env
+echo "AGENT_NODE_SECRET=" >> .env
+```
+
+Build the images and start the controller and nginx:
+```
+docker compose build
+docker compose up -d jenkins-master nginx
+```
+
+Open `https://localhost`, get the initial password with `docker exec jenkins-master cat /var/jenkins_home/secrets/initialAdminPassword`, install the suggested plugins and create the admin account. Then create the nodes `agent-1`, `agent-python` and `agent-node` in **Manage Jenkins -> Nodes** as permanent agents with the remote root directory `/home/jenkins/agent` and the launch method *Launch agent by connecting it to the controller*, copy their secrets into `.env` and start the agents:
+
+```
+docker compose up -d jenkins-agent agent-python agent-node
+```
+
+### Additional agents with different tools
+
+Two more agents were added to the environment. The agent `agent-python` has Python 3.13.5 with pip, venv and pytest, and the agent `agent-node` has Node.js 20.19.2 with npm. Both are built on `jenkins/inbound-agent`, run in separate containers and connect to the controller with their own secrets. Together with `agent-1`, which has `rpmbuild` (RPM 4.20.1) for building packages, Jenkins now has three agents, and jobs can choose an agent by the labels `agent-1`, `python` and `node`.
+<img width="1914" height="855" alt="agents" src="https://github.com/user-attachments/assets/4b8807ed-bdf1-4003-962d-883f4db9e512" />
+
+### Jenkins data on the host
+
+The named volume `jenkins_home` was replaced with the bind mount `./jenkins_home:/var/jenkins_home`, so the configuration, plugins, users and nodes are stored in an ordinary directory next to `docker-compose.yml`. The existing data was copied from the volume with a temporary `alpine` container and `cp -a`, which keeps file permissions. The owner of the files is UID 1000, the same as the `jenkins` user in the container and the user on the host, so the data can be read and archived without `sudo`. After the migration Jenkins started with the same admin account and the agent `agent-1` connected again with its saved configuration.
+<img width="1352" height="542" alt="host-data" src="https://github.com/user-attachments/assets/45e3ba02-a2e3-4410-9928-f0af4e962ee5" />
+
+### Automatic backup
+
+The script `backup.sh` archives `jenkins_home` into `backups/jenkins_backup_<date>_<time>.tar.gz`. It skips `workspace`, `caches`, `war` and `.cache`, because Jenkins creates them again, so the archive takes 174 MB. The script keeps only the seven newest archives and deletes older ones. It runs every day at 02:00 from cron with the lowest CPU and disk priority (`nice -n 19 ionice -c3`), because a backup with normal priority together with the controller and three agents froze the virtual machine. The output is written to `backups/backup.log`. Cron was tested with a five-minute schedule, which created a new archive at 17:55, and then the daily schedule was restored:
+
+```
+0 2 * * * nice -n 19 ionice -c3 /home/userl/projects/lab3-test/linux-lab2-3/lab_7/backup.sh >> /home/userl/projects/lab3-test/linux-lab2-3/lab_7/backups/backup.log 2>&1
+```
+
+To restore Jenkins, stop the controller, extract an archive into an empty `jenkins_home` directory, set the owner to `1000:1000` and start the controller again.
+<img width="1327" height="302" alt="backup" src="https://github.com/user-attachments/assets/1683642f-8884-48de-bad2-d8d9409aced8" />
+
+### SSL for Jenkins
+
+HTTPS is provided by the `nginx:alpine` container, which works as a reverse proxy in front of Jenkins. The self-signed certificate (RSA 2048, valid for 365 days, for `localhost` and `127.0.0.1`) was created with `openssl` and is mounted into nginx from `nginx/certs`. Requests to `http://localhost` are redirected to `https://localhost` with code 301. nginx passes HTTPS requests to `jenkins-master:8080` with the headers `X-Forwarded-Proto` and `X-Forwarded-Port`, so Jenkins builds correct links, and with the `Upgrade` and `Connection` headers needed for WebSocket. The Jenkins URL was changed to `https://localhost/` in **Manage Jenkins -> System**. The response over HTTPS contains the header `X-Jenkins: 2.580.3`, and the session cookie has the `Secure` attribute. Firefox shows a warning on the first visit, because the certificate is not issued by a certificate authority.
+<img width="1360" height="879" alt="ssl" src="https://github.com/user-attachments/assets/671ed618-9e9e-437f-8ba5-e2f1f0d00d09" />
+
+
 ## Lab6
 
 ### Description
